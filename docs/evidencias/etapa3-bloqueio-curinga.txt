@@ -1,0 +1,24 @@
+data.aws_caller_identity.current: Reading...
+module.github_oidc.aws_iam_openid_connect_provider.github: Refreshing state... [id=arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com]
+data.aws_caller_identity.current: Read complete after 0s [id=000000000000]
+module.github_oidc.data.aws_iam_policy_document.plan_permissions: Reading...
+module.github_oidc.data.aws_iam_policy_document.apply_permissions: Reading...
+module.github_oidc.data.aws_iam_policy_document.plan_permissions: Read complete after 0s [id=1828988970]
+module.github_oidc.aws_iam_policy.plan: Refreshing state... [id=arn:aws:iam::000000000000:policy/aws-secure-baseline-github-plan]
+module.github_oidc.data.aws_iam_policy_document.apply_permissions: Read complete after 0s [id=877850744]
+module.github_oidc.aws_iam_policy.apply: Refreshing state... [id=arn:aws:iam::000000000000:policy/aws-secure-baseline-github-apply]
+
+Planning failed. Terraform encountered an error while generating this plan.
+
+
+Error: Invalid value for variable
+
+  on main.tf line 23, in module "github_oidc":
+  23:   github_owner      = var.github_owner
+    ├────────────────
+    │ var.github_owner is "*"
+
+github_owner aceita só letras, números e hífen (sem curingas como *).
+
+This was checked by the validation rule at
+../../modules/github-oidc/variables.tf:17,3-13.

@@ -1,0 +1,19 @@
+{
+    "Statement": [
+        {
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {
+                "StringEquals": {
+                    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                    "token.actions.githubusercontent.com:sub": "repo:lucasalvesbarreto-collab/aws-secure-baseline:environment:dev"
+                }
+            },
+            "Effect": "Allow",
+            "Principal": {
+                "Federated": "arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com"
+            },
+            "Sid": "PermitirGitHubActionsApplyNoEnvironment"
+        }
+    ],
+    "Version": "2012-10-17"
+}

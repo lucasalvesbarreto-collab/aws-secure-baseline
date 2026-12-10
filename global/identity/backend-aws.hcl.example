@@ -1,0 +1,10 @@
+# Modelo para a AWS real:
+#   cp backend-aws.hcl.example backend-aws.hcl
+#   (troque <ID_DA_CONTA>)
+#   terraform init -backend-config=backend-aws.hcl -reconfigure
+
+bucket       = "aws-secure-baseline-tfstate-<ID_DA_CONTA>"
+key          = "global/identity/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true
