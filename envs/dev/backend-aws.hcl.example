@@ -1,0 +1,15 @@
+# =============================================================================
+# backend-aws.hcl.example — modelo para quando houver conta AWS real
+# =============================================================================
+# 1. Copie: cp backend-aws.hcl.example backend-aws.hcl
+# 2. Troque <ID_DA_CONTA> pelo ID real (aws sts get-caller-identity)
+# 3. terraform init -backend-config=backend-aws.hcl -reconfigure
+#
+# Repare: nenhuma credencial aqui. Na AWS real elas vêm do login SSO
+# (AWS_PROFILE) no seu computador, ou do OIDC no GitHub Actions (etapa 3).
+
+bucket       = "aws-secure-baseline-tfstate-<ID_DA_CONTA>"
+key          = "envs/dev/network/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true
