@@ -1,0 +1,39 @@
+# =============================================================================
+# docker-compose.yml — sobe o MiniStack (emulador local da AWS)
+# =============================================================================
+# MiniStack: emulador open source (licença MIT), sem conta e sem token.
+# Ele responde na porta 4566 como se fosse a AWS: o Terraform e o AWS CLI
+# "acham" que estão falando com a nuvem.
+#
+# Uso:
+#   docker compose up -d      -> sobe em segundo plano
+#   docker compose ps         -> confere se está rodando
+#   docker compose logs -f    -> acompanha os logs (Ctrl+C para sair)
+#   docker compose stop       -> para SEM apagar os dados
+#   docker compose down       -> para e REMOVE o container (dados podem ser perdidos)
+
+services:
+  ministack:
+    # SUPPLY CHAIN: "latest" serve para o primeiro teste. Depois, troque pela
+    # versão FIXA (por digest sha256) — instruções no README da etapa.
+    # Tag "latest" muda sem aviso: o que funciona hoje pode quebrar amanhã,
+    # e uma imagem adulterada entraria sem você perceber.
+    image: ministackorg/ministack@sha256:6399e034469c01f0fe18149a79f0de2129dc1b2a40f59d42462ae2b85b2416f0  # MiniStack 1.6.1
+
+    container_name: ministack
+
+    ports:
+      # "127.0.0.1:" faz a porta escutar SÓ na própria máquina.
+      # Sem isso, qualquer computador da sua rede poderia acessar o emulador.
+      # (Menor exposição = mesmo princípio do UFW do seu projeto de hardening.)
+      - "127.0.0.1:4566:4566"
+
+    environment:
+      # Pede ao MiniStack para guardar o estado dos serviços em disco
+      # (segundo a documentação do projeto; o S3 tem uma opção própria).
+      - PERSIST_STATE=1
+      - S3_PERSIST=1
+      - MINISTACK_REGION=us-east-1
+
+    # Se a VM reiniciar, o container volta sozinho (a menos que você o pare).
+    restart: unless-stopped

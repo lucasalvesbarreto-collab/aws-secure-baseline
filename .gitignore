@@ -1,0 +1,42 @@
+# =============================================================================
+# .gitignore — o que NUNCA deve ir para o GitHub em um projeto Terraform
+# =============================================================================
+
+# Pasta onde o "terraform init" baixa os providers (binários de ~500 MB).
+# É recriada a qualquer momento com "terraform init", então não versionamos.
+**/.terraform/*
+
+# Arquivos de STATE. O state guarda o retrato real da sua infraestrutura,
+# incluindo IDs, ARNs e às vezes SEGREDOS em texto puro (senhas de banco, etc).
+# Vazar um state é um incidente de segurança. Ele mora no S3, nunca no Git.
+*.tfstate
+*.tfstate.*
+
+# Logs de crash do Terraform (podem conter dados sensíveis do ambiente).
+crash.log
+crash.*.log
+
+# Arquivos de variáveis com valores reais (podem ter IDs de conta, e-mails, etc).
+# Versionamos apenas o modelo "terraform.tfvars.example".
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+
+# Arquivos de override são usados para testes locais e não devem ir ao repositório.
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Planos salvos com "terraform plan -out=..." contêm o state embutido.
+*.tfplan
+tfplan
+
+# Arquivo de configuração do CLI (pode conter tokens).
+.terraformrc
+terraform.rc
+
+# ATENÇÃO: o arquivo ".terraform.lock.hcl" NÃO está aqui de propósito.
+# Ele DEVE ser versionado: registra a versão exata e o hash (checksum) de cada
+# provider baixado. Isso garante que todos (você e o pipeline) usem exatamente
+# o mesmo binário — é uma proteção de supply chain.
