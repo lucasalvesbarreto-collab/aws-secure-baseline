@@ -175,7 +175,7 @@ data "aws_iam_policy_document" "plan_permissions" {
   statement {
     sid       = "LerState"
     actions   = ["s3:GetObject"]
-    resources = ["${var.state_bucket_arn}/*"]
+    resources = ["${var.state_bucket_arn}/envs/*"]
   }
 
   # Detalhe que pouca gente percebe: até o "terraform plan" TRAVA o state
@@ -185,7 +185,7 @@ data "aws_iam_policy_document" "plan_permissions" {
   statement {
     sid       = "TravarStateDuranteOPlan"
     actions   = ["s3:PutObject", "s3:DeleteObject"]
-    resources = ["${var.state_bucket_arn}/*.tflock"]
+    resources = ["${var.state_bucket_arn}/envs/*.tflock"]
   }
 
   # Ler a infraestrutura de rede (o plan compara o state com a AWS real).
