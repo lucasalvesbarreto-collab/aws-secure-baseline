@@ -237,6 +237,21 @@ jobs:
         working-directory: envs/dev
         run: terraform apply -auto-approve -input=false dev.tfplan
 
+      - name: Contornar limitação do MiniStack (tags do flow log)
+        # O MiniStack 1.6.1 IGNORA as tags enviadas no CreateFlowLogs
+        # (TagSpecifications); a AWS real aplica. O provider corrige isso com
+        # CreateTags num segundo apply, que o emulador aceita.
+        # Escopo mínimo: SÓ este recurso (-target), SÓ no emulador (o job
+        # aws-apply não tem este passo). Preferido a lifecycle.ignore_changes,
+        # que esconderia drift de tags também na AWS real.
+        # Remover quando o MiniStack corrigir. Para conferir: depois de criar
+        # um flow log com tags, "aws ec2 describe-flow-logs" deve devolvê-las.
+        working-directory: envs/dev
+        run: |
+          set -euo pipefail
+          terraform apply -auto-approve -input=false -var-file=terraform.tfvars.example \
+            -target=module.network.aws_flow_log.this
+
       - name: Idempotência (o segundo plan tem que vir vazio)
         working-directory: envs/dev
         # -detailed-exitcode: 0 = nada a mudar, 1 = erro, 2 = há mudanças.
