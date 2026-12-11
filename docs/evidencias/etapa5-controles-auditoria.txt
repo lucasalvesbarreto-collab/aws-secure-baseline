@@ -1,0 +1,10 @@
+== Evidência etapa 5 — 2026-12-11T02:32:18+00:00 — MiniStack local
+1) Flow log ALL gravando no bucket de logs
+true
+2) Access logs do bucket de state
+true
+3) Trilha multirregião, com validação e gravando
+true
+true
+4) Data events no bucket de state
+true
