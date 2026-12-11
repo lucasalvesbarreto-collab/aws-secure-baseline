@@ -250,3 +250,41 @@ resource "aws_vpc_security_group_egress_rule" "app_https_to_vpc" {
   from_port         = 443
   to_port           = 443
 }
+
+# -----------------------------------------------------------------------------
+# 10) VPC FLOW LOGS — o "registro de chamadas" da rede (etapa 5)
+# -----------------------------------------------------------------------------
+# Cada conexão que passa pelas interfaces de rede da VPC vira uma linha:
+#   origem, destino, porta, protocolo, bytes e ACCEPT/REJECT.
+# Para que serve na prática (SOC / resposta a incidente):
+#   - Detectar varredura de portas: muitos REJECT da mesma origem.
+#   - Detectar exfiltração: volume de bytes anormal saindo para um IP externo
+#     (MITRE ATT&CK T1048, Exfiltration Over Alternative Protocol).
+#   - Provar o que NÃO aconteceu: "esse IP nunca falou com o banco".
+# Os Flow Logs NÃO guardam o conteúdo dos pacotes, só os metadados.
+resource "aws_flow_log" "this" {
+  vpc_id = aws_vpc.this.id
+
+  # ALL = aceitos e rejeitados. Só REJECT economiza espaço, mas esconde a
+  # exfiltração (que é tráfego ACEITO). Para segurança, ALL.
+  traffic_type = "ALL"
+
+  # Destino S3 (e não CloudWatch Logs): bem mais barato para guardar por
+  # meses, e pronto para consultar com Athena ou ingerir no Wazuh.
+  log_destination_type = "s3"
+  log_destination      = "${var.flow_logs_bucket_arn}/vpc-flow-logs/"
+
+  # A cada 10 min (600 s) os registros são agregados e entregues.
+  # 60 s dá mais precisão de tempo, com mais arquivos (custo de requisições).
+  max_aggregation_interval = 600
+
+  # Declarado explicitamente para o plan seguinte não acusar diferença:
+  # a AWS sempre devolve estas opções na leitura (idempotência).
+  destination_options {
+    file_format                = "plain-text"
+    hive_compatible_partitions = false
+    per_hour_partition         = true # um "diretório" por hora: consultas mais baratas
+  }
+
+  tags = merge(var.tags, { Name = "${var.name}-flow-logs" })
+}

@@ -255,6 +255,10 @@ data "aws_iam_policy_document" "apply_permissions" {
       "ec2:UpdateSecurityGroupRuleDescriptionsEgress",
       "ec2:CreateVpcEndpoint", "ec2:DeleteVpcEndpoints", "ec2:ModifyVpcEndpoint",
       "ec2:CreateTags", "ec2:DeleteTags",
+      # Etapa 5: VPC Flow Logs com destino S3. O logs:*LogDelivery é exigido
+      # pela AWS de quem cria um flow log que entrega em S3.
+      "ec2:CreateFlowLogs", "ec2:DeleteFlowLogs",
+      "logs:CreateLogDelivery", "logs:DeleteLogDelivery",
     ]
     resources = ["*"]
 
@@ -281,10 +285,43 @@ data "aws_iam_policy_document" "apply_permissions" {
       "s3:PutBucketVersioning",       # desligar o versionamento
       "s3:PutLifecycleConfiguration", # apagar versões antigas mais cedo
       "s3:DeleteObjectVersion",       # destruir o histórico do state
+      "s3:PutBucketLogging",          # desligar o registro de acessos ao state (etapa 5)
     ]
     resources = [
       var.state_bucket_arn,
       "${var.state_bucket_arn}/*",
+    ]
+  }
+
+  # Etapa 5: o pipeline NUNCA mexe na própria vigilância.
+  # Desligar ou apagar logs é a técnica MITRE ATT&CK T1562.008
+  # (Impair Defenses: Disable or Modify Cloud Logs). Mesmo com a credencial
+  # do pipeline roubada, a trilha e o bucket de logs continuam intactos.
+  statement {
+    sid    = "ProtegerTrilhaDeAuditoria"
+    effect = "Deny"
+    actions = [
+      "cloudtrail:*", # StopLogging, DeleteTrail, PutEventSelectors...
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "ProtegerBucketDeLogs"
+    effect = "Deny"
+    actions = [
+      "s3:DeleteBucket",
+      "s3:DeleteBucketPolicy",
+      "s3:PutBucketPolicy",
+      "s3:PutBucketVersioning",
+      "s3:PutLifecycleConfiguration",
+      "s3:DeleteObject",
+      "s3:DeleteObjectVersion",
+      "s3:PutObject", # só os serviços da AWS gravam logs, nunca o pipeline
+    ]
+    resources = [
+      var.logs_bucket_arn,
+      "${var.logs_bucket_arn}/*",
     ]
   }
 

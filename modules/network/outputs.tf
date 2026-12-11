@@ -40,3 +40,8 @@ output "s3_endpoint_id" {
   description = "ID do VPC Gateway Endpoint do S3 (null se desabilitado)."
   value       = try(aws_vpc_endpoint.s3[0].id, null)
 }
+
+output "flow_log_id" {
+  description = "ID do VPC Flow Log (para conferir com: aws ec2 describe-flow-logs)."
+  value       = aws_flow_log.this.id
+}

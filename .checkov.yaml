@@ -17,12 +17,8 @@ compact: true
 skip-download: true
 
 # -----------------------------------------------------------------------------
-# soft-fail-on: achados que APARECEM no relatório, mas não reprovam o pipeline.
-# Uso aqui: dívida técnica CONHECIDA e com data para resolver — a etapa 5.
-# Diferença para o skip: o skip é uma decisão definitiva ("aceitamos este
-# risco"); o soft-fail é temporário ("vamos corrigir"). Quando a etapa 5
-# ficar pronta, estes IDs SAEM desta lista.
+# Etapa 5: a lista "soft-fail-on" (CKV2_AWS_11 e CKV_AWS_18) foi REMOVIDA.
+# Os dois achados foram corrigidos (VPC Flow Logs e logging de acesso do
+# bucket de state). A partir de agora, QUALQUER falha do Checkov reprova
+# o pipeline. Dívida temporária precisa de data para acabar — e acabou.
 # -----------------------------------------------------------------------------
-soft-fail-on:
-  - CKV2_AWS_11 # VPC Flow Logs -> será criado na etapa 5
-  - CKV_AWS_18  # Access logging do bucket de state -> decidido na etapa 5 (CloudTrail data events)
