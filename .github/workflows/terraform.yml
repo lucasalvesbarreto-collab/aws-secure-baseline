@@ -86,7 +86,7 @@ jobs:
         # validate não precisa de state, e assim não precisa de credencial.
         run: |
           set -euo pipefail
-          for dir in bootstrap global/identity envs/dev; do
+          for dir in bootstrap global/identity global/audit envs/dev; do
             echo "::group::validate $dir"
             terraform -chdir="$dir" init -backend=false -input=false
             terraform -chdir="$dir" validate
@@ -135,7 +135,7 @@ jobs:
           "$RUNNER_TEMP/checkov/bin/checkov" --version
 
       - name: checkov
-        # A configuração (framework, soft-fail da etapa 5) vem do .checkov.yaml,
+        # A configuração (framework, saída compacta) vem do .checkov.yaml,
         # o mesmo arquivo que você usa na VM. Resultado igual nos dois lugares.
         run: '"$RUNNER_TEMP/checkov/bin/checkov" --directory . --config-file .checkov.yaml'
 
@@ -214,6 +214,15 @@ jobs:
           terraform init -input=false -backend-config=backend-emulator.hcl
           terraform apply -auto-approve -input=false -var-file=terraform.tfvars.example
 
+      - name: Audit (CloudTrail) — só no emulador
+        # Mesma lógica do identity: na AWS real, só você aplica (a role do
+        # pipeline tem Deny em cloudtrail:*). Aqui testamos a cadeia inteira.
+        working-directory: global/audit
+        run: |
+          set -euo pipefail
+          terraform init -input=false -backend-config=backend-emulator.hcl
+          terraform apply -auto-approve -input=false -var-file=terraform.tfvars.example
+
       - name: envs/dev — plan
         working-directory: envs/dev
         run: |
@@ -242,6 +251,36 @@ jobs:
             2) echo "::error::Não idempotente: o plan pós-apply ainda tem mudanças."; exit 1 ;;
             *) echo "::error::terraform plan falhou (código $code)."; exit "$code" ;;
           esac
+
+      - name: Conferir os controles de auditoria (etapa 5)
+        # Testa o RESULTADO, não só o código: os controles existem e estão
+        # ligados no emulador depois do apply. "jq -e" sai com erro quando a
+        # expressão dá false/null, e o set -e derruba o job.
+        run: |
+          set -euo pipefail
+          EP=http://localhost:4566
+          LOGS=aws-secure-baseline-logs-000000000000
+          STATE=aws-secure-baseline-tfstate-000000000000
+
+          echo "1) Flow log ativo na VPC, gravando no bucket de logs"
+          aws --endpoint-url "$EP" ec2 describe-flow-logs \
+            | jq -e --arg b "arn:aws:s3:::$LOGS/vpc-flow-logs/" \
+              '[.FlowLogs[] | select(.LogDestination == $b and .TrafficType == "ALL")] | length == 1'
+
+          echo "2) Acessos ao bucket de state registrados no bucket de logs"
+          aws --endpoint-url "$EP" s3api get-bucket-logging --bucket "$STATE" \
+            | jq -e --arg b "$LOGS" '.LoggingEnabled.TargetBucket == $b'
+
+          echo "3) Trilha multirregião, com validação de integridade e gravando"
+          aws --endpoint-url "$EP" cloudtrail get-trail --name aws-secure-baseline-trail \
+            | jq -e '.Trail.IsMultiRegionTrail and .Trail.LogFileValidationEnabled'
+          aws --endpoint-url "$EP" cloudtrail get-trail-status --name aws-secure-baseline-trail \
+            | jq -e '.IsLogging'
+
+          echo "4) Data events do bucket de state no seletor da trilha"
+          aws --endpoint-url "$EP" cloudtrail get-event-selectors --trail-name aws-secure-baseline-trail \
+            | jq -e --arg b "arn:aws:s3:::$STATE/" \
+              '[.EventSelectors[].DataResources[]?.Values[]] | index($b) != null'
 
       - name: Comentar o plan no PR
         # Só em PR, e só se o plan foi gerado (o arquivo existe).
