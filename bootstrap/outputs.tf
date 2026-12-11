@@ -15,6 +15,16 @@ output "state_bucket_arn" {
   value       = aws_s3_bucket.tfstate.arn
 }
 
+output "logs_bucket_name" {
+  description = "Nome do bucket central de logs (CloudTrail, Flow Logs, acessos ao state)."
+  value       = aws_s3_bucket.logs.bucket
+}
+
+output "logs_bucket_arn" {
+  description = "ARN do bucket de logs (destino dos VPC Flow Logs em envs/dev)."
+  value       = aws_s3_bucket.logs.arn
+}
+
 output "aws_region" {
   description = "Região onde o bucket foi criado."
   value       = var.aws_region

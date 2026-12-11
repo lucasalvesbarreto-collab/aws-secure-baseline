@@ -78,3 +78,16 @@ variable "noncurrent_version_retention_days" {
     error_message = "Mantenha pelo menos 30 dias de versões antigas para poder recuperar o state."
   }
 }
+
+variable "log_retention_days" {
+  type        = number
+  description = "Por quantos dias manter os logs de auditoria (CloudTrail, Flow Logs, acessos ao state) antes de expirarem."
+  default     = 365
+
+  validation {
+    # Menos de 90 dias inviabiliza investigar incidentes descobertos tarde.
+    # Muitas normas (ex.: PCI DSS) pedem 1 ano de retenção de logs de auditoria.
+    condition     = var.log_retention_days >= 90
+    error_message = "Mantenha os logs por pelo menos 90 dias (recomendado: 365)."
+  }
+}
