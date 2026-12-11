@@ -40,6 +40,19 @@ locals {
 #   NOME_LOCAL -> como VOCÊ se refere a ele no código (aws_s3_bucket.tfstate)
 # -----------------------------------------------------------------------------
 resource "aws_s3_bucket" "tfstate" {
+  # ---------------------------------------------------------------------------
+  # EXCEÇÕES DO CHECKOV (riscos aceitos, com justificativa)
+  # Formato das linhas abaixo: a palavra checkov, dois-pontos, skip, igual,
+  # o ID da regra, dois-pontos e a justificativa. (Não escrevemos o formato
+  # literal aqui porque o Checkov tentaria ler ESTE comentário como um skip.)
+  # O Checkov pula a verificação e MOSTRA o skip no relatório, com o motivo.
+  # Regra do projeto: nunca pular sem justificativa; cada skip é uma decisão
+  # revisável no pull request, e não um alerta silenciado.
+  # ---------------------------------------------------------------------------
+  #checkov:skip=CKV_AWS_144:Replicacao entre regioes dobraria o custo; o versionamento ja permite recuperar o state. Em producao, habilitar.
+  #checkov:skip=CKV_AWS_145:SSE-S3 (AES256) escolhido por custo; KMS daria controle de uso da chave. Decisao registrada em ADR.
+  #checkov:skip=CKV2_AWS_62:Notificacoes de evento nao agregam ao bucket de state; a auditoria de acesso vem do CloudTrail (etapa 5).
+
   bucket = local.bucket_name
 
   # lifecycle é um bloco do Terraform (não da AWS): muda o comportamento do

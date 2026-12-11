@@ -1,0 +1,387 @@
+# =============================================================================
+# .github/workflows/terraform.yml — pipeline de CI/CD da infraestrutura
+# =============================================================================
+# Fluxo:
+#
+#   PR aberto/atualizado ──► lint ──► security ──► integration (MiniStack)
+#                                                   └─ comenta o plan no PR
+#   merge na main ────────► lint ──► security ──► integration
+#                                                   └─► aws-plan ─► aws-apply
+#                                                     (só se ENABLE_AWS_DEPLOY
+#                                                      = 'true' + aprovação humana)
+#
+# Princípios aplicados:
+#   - Menor privilégio: o token do GitHub começa SEM permissão nenhuma e cada
+#     job pede só o que usa.
+#   - Supply chain: toda action fixada por SHA de commit (imutável), não por tag.
+#   - Sem segredo guardado: na AWS real, a credencial vem do OIDC (etapa 3) e
+#     dura minutos. No MiniStack, "test" é a credencial pública de emuladores.
+# =============================================================================
+
+name: terraform
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  # Botão "Run workflow" na aba Actions, para rodar à mão quando precisar.
+  workflow_dispatch:
+
+# Zera as permissões do GITHUB_TOKEN no nível do workflow. Cada job declara
+# as suas. Se um job for comprometido, ele só faz o que pediu.
+permissions: {}
+
+# Uma execução por branch/PR. Num PR, um push novo cancela a execução antiga
+# (economiza minutos). Na main NUNCA cancela: interromper um apply no meio
+# pode deixar o state travado ou pela metade.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Versões fixas: o CI usa exatamente o mesmo Terraform da sua VM.
+  TF_VERSION: "1.17.3"
+  TFLINT_VERSION: "v0.66.0"
+  CHECKOV_VERSION: "3.4.14"
+  # Saída sem perguntas interativas e sem cores (logs mais limpos).
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # JOB 1 — lint: formato, validade e boas práticas. Rápido e barato: falha
+  # cedo antes de gastar tempo subindo emulador.
+  # ---------------------------------------------------------------------------
+  lint:
+    name: lint (fmt, validate, tflint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # só ler o código
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Não deixa o token salvo no .git/config do runner: nenhum passo
+          # seguinte precisa fazer push, então o token não fica exposto.
+          persist-credentials: false
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          # O "wrapper" intercepta a saída do terraform. Desligado para que os
+          # códigos de saída (ex.: -detailed-exitcode) cheguem intactos.
+          terraform_wrapper: false
+
+      - name: terraform fmt
+        # -check: não altera nada, só FALHA se algum arquivo estiver fora do padrão.
+        # -recursive: todas as pastas. -diff: mostra no log o que está errado.
+        run: terraform fmt -check -recursive -diff
+
+      - name: terraform validate (todas as raízes)
+        # Cada raiz (pasta onde se roda init/apply) é validada separadamente.
+        # -backend=false: baixa providers e módulos, mas NÃO conecta no S3.
+        # validate não precisa de state, e assim não precisa de credencial.
+        run: |
+          set -euo pipefail
+          for dir in bootstrap global/identity envs/dev; do
+            echo "::group::validate $dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done
+
+      - name: Instalar TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+
+      - name: tflint
+        env:
+          # O --init baixa o plugin AWS dos releases do GitHub. Com o token,
+          # a API do GitHub não limita as chamadas (rate limit).
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tflint --init
+          # --recursive: roda em cada pasta com .tf, usando o .tflint.hcl da raiz.
+          tflint --recursive --config "$GITHUB_WORKSPACE/.tflint.hcl" --format compact
+
+  # ---------------------------------------------------------------------------
+  # JOB 2 — security: análise estática de segurança (SAST de IaC) com Checkov.
+  # Roda em paralelo ao lint (não depende dele): são verificações independentes.
+  # ---------------------------------------------------------------------------
+  security:
+    name: security (checkov)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar Checkov (versão fixa, num venv isolado)
+        # venv: o Checkov e suas dependências ficam numa pasta separada, sem
+        # misturar com o Python do sistema do runner.
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/checkov"
+          "$RUNNER_TEMP/checkov/bin/pip" install --quiet "checkov==${CHECKOV_VERSION}"
+          "$RUNNER_TEMP/checkov/bin/checkov" --version
+
+      - name: checkov
+        # A configuração (framework, soft-fail da etapa 5) vem do .checkov.yaml,
+        # o mesmo arquivo que você usa na VM. Resultado igual nos dois lugares.
+        run: '"$RUNNER_TEMP/checkov/bin/checkov" --directory . --config-file .checkov.yaml'
+
+  # ---------------------------------------------------------------------------
+  # JOB 3 — integration: sobe o MiniStack e roda a cadeia INTEIRA de verdade
+  # (bootstrap -> identity -> dev). Pega o que análise estática não pega:
+  # dependências entre stacks, backend, ordem de criação, idempotência.
+  # ---------------------------------------------------------------------------
+  integration:
+    name: integration (MiniStack)
+    needs: [lint, security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write # para comentar o plan no PR
+    services:
+      # "Service container": o GitHub sobe este container ANTES dos steps e o
+      # derruba no final. É o docker-compose da sua VM, dentro do pipeline.
+      ministack:
+        # Mesma imagem fixada por digest da sua VM (MiniStack 1.6.1).
+        image: ministackorg/ministack@sha256:6399e034469c01f0fe18149a79f0de2129dc1b2a40f59d42462ae2b85b2416f0
+        ports:
+          - 4566:4566
+        env:
+          MINISTACK_REGION: us-east-1
+    env:
+      # Credencial pública de emulador (não é segredo). Também usada pelo AWS CLI.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Esperar o MiniStack ficar pronto
+        # O container sobe, mas o serviço interno demora alguns segundos.
+        # Tentamos por até 60 s; se não responder, falha com mensagem clara
+        # (fail fast), em vez de deixar o terraform falhar de forma confusa.
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:4566/_ministack/health >/dev/null; then
+              echo "MiniStack pronto após $i tentativa(s)."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::MiniStack não respondeu em 60 s."
+          exit 1
+
+      - name: Bootstrap (bucket de state)
+        working-directory: bootstrap
+        # O bootstrap usa state local (ele CRIA o bucket; não pode guardar o
+        # próprio state lá antes de existir). No CI o runner é descartável.
+        run: |
+          set -euo pipefail
+          terraform init -input=false
+          terraform apply -auto-approve -input=false -var-file=terraform.tfvars.example
+
+      - name: Identity (OIDC + roles) — só no emulador
+        # No emulador, o pipeline aplica identity para testar a cadeia inteira.
+        # Na AWS REAL isso nunca acontece: os jobs aws-* só tocam envs/dev,
+        # e a role do pipeline não tem nenhuma ação iam:* (Deny explícito).
+        working-directory: global/identity
+        run: |
+          set -euo pipefail
+          terraform init -input=false -backend-config=backend-emulator.hcl
+          terraform apply -auto-approve -input=false -var-file=terraform.tfvars.example
+
+      - name: envs/dev — plan
+        working-directory: envs/dev
+        run: |
+          set -euo pipefail
+          terraform init -input=false -backend-config=backend-emulator.hcl
+          # -out: o apply executa EXATAMENTE o que foi planejado e mostrado.
+          terraform plan -input=false -var-file=terraform.tfvars.example -out=dev.tfplan
+          # Versão em texto, para o comentário no PR.
+          terraform show -no-color dev.tfplan > "$RUNNER_TEMP/plan.txt"
+
+      - name: envs/dev — apply
+        working-directory: envs/dev
+        run: terraform apply -auto-approve -input=false dev.tfplan
+
+      - name: Idempotência (o segundo plan tem que vir vazio)
+        working-directory: envs/dev
+        # -detailed-exitcode: 0 = nada a mudar, 1 = erro, 2 = há mudanças.
+        # Se depois do apply ainda houver mudança, o código tem drift
+        # embutido (ex.: atributo que a AWS normaliza) e o job falha.
+        run: |
+          set -uo pipefail
+          terraform plan -input=false -var-file=terraform.tfvars.example -detailed-exitcode
+          code=$?
+          case "$code" in
+            0) echo "Idempotente: nenhuma mudança após o apply." ;;
+            2) echo "::error::Não idempotente: o plan pós-apply ainda tem mudanças."; exit 1 ;;
+            *) echo "::error::terraform plan falhou (código $code)."; exit "$code" ;;
+          esac
+
+      - name: Comentar o plan no PR
+        # Só em PR, e só se o plan foi gerado (o arquivo existe).
+        if: github.event_name == 'pull_request' && hashFiles('envs/dev/dev.tfplan') != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PLAN_PATH: ${{ runner.temp }}/plan.txt
+        with:
+          script: |
+            const fs = require('fs');
+            let plan = fs.readFileSync(process.env.PLAN_PATH, 'utf8');
+            // Comentários do GitHub aceitam até 65.536 caracteres.
+            const LIMITE = 60000;
+            if (plan.length > LIMITE) {
+              plan = plan.slice(0, LIMITE) + '\n\n... (cortado; veja o log completo do job)';
+            }
+            const body = [
+              '### Terraform plan — `envs/dev` (MiniStack)',
+              '',
+              '<details><summary>Mostrar plan</summary>',
+              '',
+              '```',
+              plan,
+              '```',
+              '</details>',
+              '',
+              `Commit: \`${context.sha.substring(0, 7)}\` · Execução: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+            ].join('\n');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
+
+  # ---------------------------------------------------------------------------
+  # JOB 4 — aws-plan: plan na AWS REAL via OIDC. Desligado por padrão.
+  # Liga quando existir conta: Settings > Secrets and variables > Actions >
+  # Variables > ENABLE_AWS_DEPLOY = true (+ as demais variáveis abaixo).
+  # ---------------------------------------------------------------------------
+  aws-plan:
+    name: aws-plan (OIDC)
+    needs: [integration]
+    if: vars.ENABLE_AWS_DEPLOY == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # permite pedir o token OIDC que a AWS troca por credencial temporária
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Credenciais AWS via OIDC (role de PLAN, somente leitura)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: us-east-1
+          role-session-name: gha-plan-${{ github.run_id }}
+
+      - name: terraform plan (AWS real)
+        working-directory: envs/dev
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          terraform init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=envs/dev/network/terraform.tfstate" \
+            -backend-config="region=us-east-1" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+          # -lock=false: a role de plan é somente leitura e não pode criar o
+          # .tflock. Um plan não altera nada, então não precisa da trava.
+          terraform plan -input=false -lock=false \
+            -var-file=terraform.tfvars.example \
+            -var="use_local_emulator=false"
+
+  # ---------------------------------------------------------------------------
+  # JOB 5 — aws-apply: só em push na main, só com aprovação humana.
+  # "environment: dev" faz duas coisas:
+  #   1. Pausa o job até um revisor aprovar (Required reviewers).
+  #   2. Muda o "sub" do token OIDC para ...:environment:dev — e a trust policy
+  #      da role de apply (etapa 3) SÓ aceita exatamente esse sub.
+  # ---------------------------------------------------------------------------
+  aws-apply:
+    name: aws-apply (OIDC + aprovação)
+    needs: [aws-plan]
+    if: vars.ENABLE_AWS_DEPLOY == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: dev
+    # Fila própria, que nunca cancela: dois applies nunca rodam juntos.
+    concurrency:
+      group: aws-apply-dev
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Credenciais AWS via OIDC (role de APPLY)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: us-east-1
+          role-session-name: gha-apply-${{ github.run_id }}
+
+      - name: terraform plan + apply (AWS real)
+        working-directory: envs/dev
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          terraform init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=envs/dev/network/terraform.tfstate" \
+            -backend-config="region=us-east-1" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+          terraform plan -input=false \
+            -var-file=terraform.tfvars.example \
+            -var="use_local_emulator=false" \
+            -out=dev.tfplan
+          terraform apply -input=false dev.tfplan
