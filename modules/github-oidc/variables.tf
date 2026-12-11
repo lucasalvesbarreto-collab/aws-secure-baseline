@@ -41,6 +41,16 @@ variable "state_bucket_arn" {
   description = "ARN do bucket S3 do state (criado no bootstrap)."
 }
 
+variable "logs_bucket_arn" {
+  type        = string
+  description = "ARN do bucket central de logs (etapa 5). O pipeline recebe Deny explícito para alterá-lo."
+
+  validation {
+    condition     = startswith(var.logs_bucket_arn, "arn:aws:s3:::")
+    error_message = "logs_bucket_arn deve ser o ARN de um bucket S3 (arn:aws:s3:::nome)."
+  }
+}
+
 variable "allowed_region" {
   type        = string
   description = "Única região onde a role de apply pode criar/alterar recursos de rede."
