@@ -219,6 +219,8 @@ resource "aws_vpc_endpoint" "s3" {
 # Ao criar um SG, a AWS adiciona sozinha uma regra de SAÍDA "libera tudo".
 # O Terraform REMOVE essa regra automática; só existem as que declararmos.
 resource "aws_security_group" "app" {
+  #checkov:skip=CKV2_AWS_5:SG criado de proposito para as cargas de trabalho das proximas etapas; ainda nao ha recurso para anexar.
+
   name        = "${var.name}-app-sg"
   description = "Aplicacao interna: HTTPS apenas dentro da VPC"
   vpc_id      = aws_vpc.this.id

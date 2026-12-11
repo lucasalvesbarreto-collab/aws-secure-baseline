@@ -1,0 +1,28 @@
+# =============================================================================
+# .checkov.yaml — configuração do Checkov (scanner de segurança de IaC)
+# =============================================================================
+# O Checkov lê este arquivo automaticamente quando roda na raiz do repo.
+# A MESMA configuração vale no seu terminal e no pipeline: o resultado
+# local é igual ao do CI, sem surpresas no pull request.
+
+# Só analisamos Terraform (o Checkov também entende Dockerfile, K8s, etc.).
+framework:
+  - terraform
+
+# Saída curta: mostra o achado sem o trecho de código inteiro.
+compact: true
+
+# Não baixa da internet os textos de orientação da Prisma Cloud
+# (deixa a execução mais rápida e sem dependência externa).
+skip-download: true
+
+# -----------------------------------------------------------------------------
+# soft-fail-on: achados que APARECEM no relatório, mas não reprovam o pipeline.
+# Uso aqui: dívida técnica CONHECIDA e com data para resolver — a etapa 5.
+# Diferença para o skip: o skip é uma decisão definitiva ("aceitamos este
+# risco"); o soft-fail é temporário ("vamos corrigir"). Quando a etapa 5
+# ficar pronta, estes IDs SAEM desta lista.
+# -----------------------------------------------------------------------------
+soft-fail-on:
+  - CKV2_AWS_11 # VPC Flow Logs -> será criado na etapa 5
+  - CKV_AWS_18  # Access logging do bucket de state -> decidido na etapa 5 (CloudTrail data events)

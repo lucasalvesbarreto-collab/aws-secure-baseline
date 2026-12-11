@@ -164,6 +164,8 @@ resource "aws_iam_role" "apply" {
 # 6) PERMISSÕES da role de PLAN — ler, nunca alterar
 # -----------------------------------------------------------------------------
 data "aws_iam_policy_document" "plan_permissions" {
+  #checkov:skip=CKV_AWS_356:O unico Resource "*" e o de ec2:Describe*, acoes de leitura que a AWS nao permite restringir por recurso.
+
   # Listar o bucket: o backend S3 precisa saber se o state existe.
   statement {
     sid       = "ListarBucketDoState"
@@ -171,7 +173,9 @@ data "aws_iam_policy_document" "plan_permissions" {
     resources = [var.state_bucket_arn]
   }
 
-  # Ler os arquivos de state ("/*" = qualquer objeto dentro do bucket).
+  # Ler SOMENTE os states dos ambientes (envs/). O state de identidade
+  # (global/) fica fora do alcance de pull requests, que rodam código
+  # ainda não revisado. (Corrigido após revisão: antes era "/*".)
   statement {
     sid       = "LerState"
     actions   = ["s3:GetObject"]
@@ -201,6 +205,8 @@ data "aws_iam_policy_document" "plan_permissions" {
 # 7) PERMISSÕES da role de APPLY — escrever só o necessário
 # -----------------------------------------------------------------------------
 data "aws_iam_policy_document" "apply_permissions" {
+  #checkov:skip=CKV_AWS_356:Describe e Create de VPC nao aceitam ARN especifico antes de o recurso existir; controles compensatorios: lista fechada de acoes, trava de regiao e Deny explicito. Melhoria futura: ABAC por tag.
+
   statement {
     sid       = "ListarBucketDoState"
     actions   = ["s3:ListBucket"]
