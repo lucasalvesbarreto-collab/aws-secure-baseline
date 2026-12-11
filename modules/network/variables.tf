@@ -56,3 +56,15 @@ variable "tags" {
   description = "Tags extras aplicadas a todos os recursos do módulo (somam-se às default_tags do provider)."
   default     = {}
 }
+
+variable "flow_logs_bucket_arn" {
+  type        = string
+  description = "ARN do bucket S3 que recebe os VPC Flow Logs (o bucket de logs criado no bootstrap)."
+
+  # Sem default de propósito: rede sem flow log não deve ser possível.
+  # Quem chama o módulo é OBRIGADO a dizer para onde vão os logs.
+  validation {
+    condition     = startswith(var.flow_logs_bucket_arn, "arn:aws:s3:::")
+    error_message = "flow_logs_bucket_arn deve ser o ARN de um bucket S3 (arn:aws:s3:::nome-do-bucket)."
+  }
+}
