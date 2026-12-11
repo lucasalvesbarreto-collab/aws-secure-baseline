@@ -14,6 +14,9 @@ locals {
   # Formato de ARN de bucket S3: arn:aws:s3:::NOME (sem região nem conta,
   # porque nomes de bucket são globais).
   state_bucket_arn = "arn:aws:s3:::${local.state_bucket_name}"
+
+  # Bucket de logs (etapa 5), mesma convenção: <projeto>-logs-<id da conta>.
+  logs_bucket_arn = "arn:aws:s3:::${var.project_name}-logs-${data.aws_caller_identity.current.account_id}"
 }
 
 module "github_oidc" {
@@ -24,5 +27,6 @@ module "github_oidc" {
   github_repo       = var.github_repo
   apply_environment = var.apply_environment
   state_bucket_arn  = local.state_bucket_arn
+  logs_bucket_arn   = local.logs_bucket_arn
   allowed_region    = var.aws_region
 }
