@@ -11,6 +11,14 @@
 # Sempre que mudar o "source" ou criar um módulo novo, rode "terraform init"
 # de novo: é ele que "instala" os módulos (copia/linka para .terraform/modules).
 
+# Quem sou eu? Para calcular o nome do bucket de logs (mesma convenção do
+# bootstrap: <projeto>-logs-<id da conta>), sem copiar e colar entre pastas.
+data "aws_caller_identity" "current" {}
+
+locals {
+  logs_bucket_arn = "arn:aws:s3:::${var.project_name}-logs-${data.aws_caller_identity.current.account_id}"
+}
+
 module "network" {
   source = "../../modules/network"
 
@@ -18,4 +26,5 @@ module "network" {
   vpc_cidr                   = var.vpc_cidr
   azs                        = var.azs
   enable_s3_gateway_endpoint = var.enable_s3_gateway_endpoint
+  flow_logs_bucket_arn       = local.logs_bucket_arn # etapa 5
 }

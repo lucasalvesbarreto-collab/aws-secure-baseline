@@ -32,3 +32,8 @@ output "s3_endpoint_id" {
   description = "Gateway Endpoint do S3."
   value       = module.network.s3_endpoint_id
 }
+
+output "flow_log_id" {
+  description = "ID do VPC Flow Log da VPC de dev (etapa 5)."
+  value       = module.network.flow_log_id
+}
